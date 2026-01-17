@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Desert Scavenger - High Visibility</title>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        body { margin: 0; background: #222; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; font-family: 'Press+Start+2P', cursive; touch-action: none; }
+        canvas { border: 4px solid white; background: #87CEEB; max-width: 100%; max-height: 100%; image-rendering: pixelated; }
+        #ui-layer { position: absolute; width: 800px; height: 600px; pointer-events: none; }
+        
+        /* MUCH BIGGER UI Elements */
+        .in-game-ui { 
+            position: absolute; top: 10px; left: 50%; transform: translateX(-50%); 
+            background: rgba(0, 0, 0, 0.8); border: 4px solid white; color: white; 
+            padding: 20px; display: flex; flex-direction: column; align-items: center; width: 90%; 
+        }
+        #level-display { font-size: 16px; margin-bottom: 15px; color: #ffcc00; }
+        #sentence-build { color: #00ff00; font-size: 20px; text-align: center; line-height: 1.4; }
+
+        .menu { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #ffcc00; border: 5px solid white; padding: 20px; text-align: center; pointer-events: auto; width: 80%; max-width: 450px; box-shadow: 10px 10px 0px black; }
+        .popup, .quiz-box { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); border: 4px solid white; padding: 20px; text-align: center; display: none; pointer-events: auto; color: white; width: 80%; }
+        .popup { background: #ff5555; }
+        .quiz-box { background: #0000ff; }
+        
+        button { font-family: 'Press+Start+2P'; cursor: pointer; padding: 15px; margin: 10px; border: 2px solid white; background: #444; color: white; font-size: 12px; }
+        
+        #mobile-controls { position: absolute; bottom: 30px; left: 0; right: 0; display: none; justify-content: space-between; padding: 0 20px; pointer-events: auto; }
+        .m-btn { width: 80px; height: 80px; background: rgba(0,0,0,0.4); border: 3px solid white; color: white; display: flex; justify-content: center; align-items: center; border-radius: 10px; font-size: 24px; user-select: none; }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div id="main-menu" class="menu">
+            <h1 style="font-size: 20px;">SENTENCE QUEST</h1>
+            <p id="device-info" style="font-size: 10px;"></p>
+            <button onclick="startGame()">START</button>
+        </div>
+        <div id="game-ui" class="in-game-ui" style="display: none;">
+            <div id="level-display">STUDENTS LEFT: 21</div>
+            <div id="sentence-build">?????? ????</div>
+        </div>
+        <div id="warning-popup" class="popup">
+            <p>Missed words!</p>
+            <button onclick="hidePopup()">BACK</button>
+            <button style="background:#ffcc00; color:black;" onclick="skipLevel()">SKIP</button>
+        </div>
+        <div id="quiz-ui" class="quiz-box">
+            <p style="font-size: 14px; margin-bottom: 20px;">Is this Simple or Compound?</p>
+            <button onclick="checkAnswer('simple')">SIMPLE</button>
+            <button onclick="checkAnswer('compound')">COMPOUND</button>
+        </div>
+    </div>
+
+    <div id="mobile-controls">
+        <div style="display:flex; gap:15px;">
+            <div class="m-btn" id="btn-left">◀</div>
+            <div class="m-btn" id="btn-right">▶</div>
+        </div>
+        <div style="display:flex; gap:15px;">
+            <div class="m-btn" id="btn-use">E</div>
+            <div class="m-btn" id="btn-jump">▲</div>
+        </div>
+    </div>
+
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+if (isMobile) { document.getElementById('mobile-controls').style.display = 'flex'; }
+
+const simpleSents = ["The sun is hot.", "I like to run.", "The dog barked loud.", "We ate red apples.", "My dad drives a car.", "The cat sat down.", "I see a big bird.", "Rain falls from the sky.", "She has a blue pen.", "The bus stopped here."];
+const compoundSents = ["It was cold, so I put on a coat.", "I like milk, and I like juice.", "The sun is up, and the birds sing.", "I am big, but he is small.", "We can play, or we can rest.", "He hit the ball, and he ran fast.", "The sky was dark, yet it did not rain.", "We can play tag, or we can hide.", "I am small, but I am strong.", "Mom cooked, and we ate.", "It is late, so I must go to bed."];
+
+let levelsDone = 0, gameState = 'MENU', currentFullSentence = "", currentType = "", wordsInLevel = [], collectedCount = 0;
+const camera = { x: 0, y: 0 };
+const player = { x: 100, y: 100, width: 35, height: 35, dx: 0, dy: 0, speed: 7, jumpPower: -17, grounded: false };
+
+const platforms = [
+    { x: 0, y: 550, w: 4000, h: 50 }, // Long Floor
+    { x: 400, y: 400, w: 250, h: 30 }, { x: 900, y: 300, w: 250, h: 30 },
+    { x: 1400, y: 400, w: 250, h: 30 }, { x: 1900, y: 280, w: 250, h: 30 },
+    { x: 2500, y: 420, w: 250, h: 30 }, { x: 3400, y: 480, w: 100, h: 70 }
+];
+
+const keys = {};
+window.addEventListener('keydown', e => keys[e.code] = true);
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+const setupTouch = (id, key) => {
+    const btn = document.getElementById(id);
+    btn.addEventListener('touchstart', (e) => { e.preventDefault(); keys[key] = true; }, {passive: false});
+    btn.addEventListener('touchend', (e) => { e.preventDefault(); keys[key] = false; }, {passive: false});
+};
+if(isMobile) { setupTouch('btn-left', 'KeyA'); setupTouch('btn-right', 'KeyD'); setupTouch('btn-jump', 'Space'); setupTouch('btn-use', 'KeyE'); }
+
+function setupLevel() {
+    const pool = Math.random() > 0.5 ? simpleSents : compoundSents;
+    currentFullSentence = pool[Math.floor(Math.random() * pool.length)];
+    currentType = simpleSents.includes(currentFullSentence) ? 'simple' : 'compound';
+    
+    // Create word objects with the ACTUAL text
+    const words = currentFullSentence.split(" ");
+    wordsInLevel = words.map((word, i) => ({
+        text: word,
+        x: 600 + (i * 400),
+        y: 200 + (Math.random() * 200),
+        collected: false
+    }));
+    
+    collectedCount = 0; player.x = 100; player.y = 400; updateSentenceUI();
+}
+
+function startGame() { document.getElementById('main-menu').style.display = 'none'; document.getElementById('game-ui').style.display = 'flex'; setupLevel(); gameState = 'PLAY'; }
+function skipLevel() { hidePopup(); setupLevel(); }
+function hidePopup() { document.getElementById('warning-popup').style.display = 'none'; gameState = 'PLAY'; }
+
+function checkAnswer(choice) {
+    if (choice === currentType) {
+        levelsDone++;
+        document.getElementById('quiz-ui').style.display = 'none';
+        document.getElementById('level-display').innerText = "STUDENTS LEFT: " + (21 - levelsDone);
+        if (levelsDone >= 21) { alert("WINNER!"); location.reload(); } else { setupLevel(); gameState = 'PLAY'; }
+    } else { alert("WRONG!"); }
+}
+
+function update() {
+    if (gameState !== 'PLAY') return;
+    if (keys['ArrowRight'] || keys['KeyD']) player.dx = player.speed;
+    else if (keys['ArrowLeft'] || keys['KeyA']) player.dx = -player.speed;
+    else player.dx = 0;
+    if ((keys['Space'] || keys['ArrowUp'] || keys['KeyW']) && player.grounded) { player.dy = player.jumpPower; player.grounded = false; }
+    
+    player.dy += 0.6; player.x += player.dx; player.y += player.dy;
+    
+    if (player.x < 0) player.x = 0;
+    if (player.x > 3965) player.x = 3965;
+
+    player.grounded = false;
+    platforms.forEach(p => {
+        if (player.x < p.x + p.w && player.x + player.width > p.x && player.y < p.y + p.h && player.y + player.height > p.y) {
+            if (player.dy > 0 && player.y + player.height - player.dy <= p.y + 10) {
+                player.y = p.y - player.height; player.dy = 0; player.grounded = true;
+            }
+        }
+    });
+
+    wordsInLevel.forEach(w => {
+        if (!w.collected && Math.abs(player.x - w.x) < 60 && Math.abs(player.y - w.y) < 60) {
+            w.collected = true; collectedCount++; updateSentenceUI();
+        }
+    });
+    
+    camera.x = player.x - canvas.width / 2;
+    if (camera.x < 0) camera.x = 0;
+    if (camera.x > 3200) camera.x = 3200;
+
+    if (keys['KeyE'] && player.x > 3350) {
+        if (collectedCount === wordsInLevel.length) { gameState = 'QUIZ'; document.getElementById('quiz-ui').style.display = 'block'; }
+        else { gameState = 'POPUP'; document.getElementById('warning-popup').style.display = 'block'; }
+    }
+}
+
+function updateSentenceUI() {
+    document.getElementById('sentence-build').innerText = wordsInLevel.map(w => w.collected ? w.text : "???").join(" ");
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.save(); ctx.translate(-Math.floor(camera.x), 0);
+    
+    // Background Sky Blue
+    ctx.fillStyle = '#87CEEB'; ctx.fillRect(camera.x, 0, canvas.width, canvas.height);
+    
+    // Darker Sand Platforms
+    ctx.fillStyle = '#C2B280'; 
+    platforms.forEach(p => {
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+        ctx.strokeStyle = 'white'; ctx.lineWidth = 2; ctx.strokeRect(p.x, p.y, p.w, p.h);
+    });
+    
+    // Words show the ACTUAL word text now
+    wordsInLevel.forEach(w => {
+        if (!w.collected) { 
+            ctx.fillStyle = '#FFF'; ctx.fillRect(w.x - 10, w.y - 10, 110, 35); 
+            ctx.fillStyle = '#000'; ctx.font = '10px "Press Start 2P"'; 
+            ctx.fillText(w.text, w.x, w.y + 12); 
+        }
+    });
+
+    ctx.fillStyle = 'red'; ctx.fillRect(3430, 430, 20, 50);
+    ctx.strokeStyle = 'white'; ctx.lineWidth = 3; ctx.strokeRect(player.x, player.y, player.width, player.height);
+    ctx.fillStyle = '#333'; ctx.fillRect(player.x, player.y, player.width, player.height);
+    
+    ctx.restore(); requestAnimationFrame(() => { update(); draw(); });
+}
+draw();
+</script>
+</body>
+</html>
